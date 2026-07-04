@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Particle Sphere — Hand Controlled</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── Reset ───────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:      #080810;
+      --surface: rgba(255,255,255,0.05);
+      --border:  rgba(255,255,255,0.08);
+      --text:    #e8e8f0;
+      --muted:   rgba(232,232,240,0.42);
+      --accent:  #7c6af7;
+      --green:   #4ade80;
+      --red:     #f87171;
+      --blur:    blur(14px);
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      color: var(--text);
+    }
+
+    /* subtle ambient glow in body bg */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0;
+      background:
+        radial-gradient(ellipse at 50% 50%, rgba(124,106,247,0.04) 0%, transparent 60%),
+        radial-gradient(ellipse at 20% 20%, rgba(80,60,180,0.05) 0%, transparent 50%);
+      pointer-events: none;
+    }
+
+    /* ── Layer stack (back → front) ──────────────────────── */
+    /* 0: webcam-bg  1: webcam-vig  2: three-canvas  3: charge-canvas  10: ui */
+
+    #webcam-bg {
+      position: fixed; inset: 0; z-index: 0;
+      width: 100%; height: 100%; object-fit: cover;
+      transform: scaleX(-1); /* mirror */
+      opacity: 0;
+      transition: opacity 0.65s ease;
+    }
+    #webcam-bg.on { opacity: 1; }
+
+    #webcam-vig {
+      position: fixed; inset: 0; z-index: 1;
+      background: radial-gradient(ellipse at center, transparent 32%, rgba(8,8,16,0.68) 100%);
+      pointer-events: none;
+      opacity: 0; transition: opacity 0.65s ease;
+    }
+    #webcam-vig.on { opacity: 1; }
+
+    #c3d {
+      position: fixed; inset: 0; z-index: 2;
+    }
+
+    #cring {
+      position: fixed; inset: 0; z-index: 3;
+      pointer-events: none;
+    }
+
+    #ivid {
+      position: fixed; top: -300px; left: -300px;
+      width: 1px; height: 1px; opacity: 0;
+      pointer-events: none;
+    }
+
+    /* ── UI overlay ──────────────────────────────────────── */
+    #ui {
+      position: fixed; inset: 0; z-index: 10;
+      pointer-events: none;
+    }
+
+    /* ── Title (top-left, serif) ─────────────────────────── */
+    .ui-title {
+      position: absolute; top: 28px; left: 30px;
+    }
+    .ui-title h1 {
+      font-family: 'Playfair Display', serif;
+      font-style: italic; font-weight: 400;
+      font-size: clamp(1.05rem, 2vw, 1.5rem);
+      letter-spacing: 0.01em;
+      color: var(--text); line-height: 1.1;
+    }
+    .ui-title .sub {
+      margin-top: 3px;
+      font-size: 0.62rem; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--muted);
+    }
+
+    /* Finger pip strip */
+    .pip-row {
+      display: flex; align-items: center; gap: 7px;
+      margin-top: 10px;
+    }
+    .pip-lbl {
+      font-size: 0.63rem; color: var(--muted);
+      letter-spacing: 0.05em;
+    }
+    #pips { display: flex; gap: 4px; }
+    .pip {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: rgba(255,255,255,0.12);
+      transition: background 0.45s ease, box-shadow 0.45s ease, transform 0.3s ease;
+    }
+    .pip.lit { transform: scale(1.15); }
+
+    /* ── Webcam button (top-right) ───────────────────────── */
+    #btnwrap {
+      position: absolute; top: 26px; right: 26px;
+      pointer-events: all;
+    }
+    #wbtn {
+      display: flex; align-items: center; gap: 9px;
+      padding: 9px 18px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      font-size: 0.72rem; font-weight: 400; letter-spacing: 0.05em;
+      cursor: pointer; outline: none;
+      transition: background .3s, border-color .3s, box-shadow .3s, transform .15s;
+    }
+    #wbtn:hover {
+      background: rgba(255,255,255,0.09);
+      border-color: rgba(255,255,255,0.16);
+      transform: translateY(-1px);
+    }
+    #wbtn.on {
+      background: rgba(124,106,247,0.13);
+      border-color: rgba(124,106,247,0.42);
+      box-shadow: 0 0 16px rgba(124,106,247,0.22);
+    }
+    .bdot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--muted);
+      transition: background .3s, box-shadow .3s;
+    }
+    #wbtn.on .bdot {
+      background: var(--green);
+      box-shadow: 0 0 6px 2px rgba(74,222,128,0.55);
+      animation: pdot 1.8s ease-in-out infinite;
+    }
+    @keyframes pdot {
+      0%,100% { box-shadow: 0 0 6px 2px rgba(74,222,128,0.55); }
+      50%      { box-shadow: 0 0 11px 4px rgba(74,222,128,0.28); }
+    }
+
+    /* ── Status (bottom-left) ────────────────────────────── */
+    #status {
+      position: absolute; bottom: 28px; left: 30px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .srow {
+      display: flex; align-items: center; gap: 7px;
+      font-size: 0.67rem; color: var(--muted);
+      letter-spacing: 0.03em;
+      opacity: 0; transform: translateX(-5px);
+      transition: opacity .3s ease, transform .3s ease;
+    }
+    .srow.on { opacity: 1; transform: translateX(0); }
+    .srow .ico { font-size: 0.8rem; }
+
+    /* ── Guide (bottom-right) ────────────────────────────── */
+    #guide {
+      position: absolute; bottom: 28px; right: 26px;
+      display: flex; flex-direction: column;
+      align-items: flex-end; gap: 5px;
+    }
+    .grow {
+      font-size: 0.6rem; color: rgba(232,232,240,0.22);
+      letter-spacing: 0.04em; text-align: right;
+    }
+    .grow em { color: rgba(232,232,240,0.42); font-style: normal; }
+
+    /* ── Loading ─────────────────────────────────────────── */
+    #loading {
+      position: fixed; inset: 0; z-index: 100;
+      background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px;
+      transition: opacity .9s ease;
+    }
+    #loading.out { opacity: 0; pointer-events: none; }
+    .lring {
+      width: 42px; height: 42px;
+      border: 1.5px solid rgba(124,106,247,0.22);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p {
+      font-family: 'Playfair Display', serif;
+      font-style: italic; font-size: .95rem;
+      color: var(--muted);
+    }
+
+    /* ── Toast ───────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 30px; left: 50%;
+      transform: translateX(-50%) translateY(14px);
+      z-index: 50;
+      padding: 9px 20px;
+      background: rgba(248,113,113,0.11);
+      border: 1px solid rgba(248,113,113,0.32);
+      border-radius: 999px;
+      backdrop-filter: var(--blur);
+      font-size: 0.75rem; color: var(--red);
+      opacity: 0;
+      transition: opacity .4s ease, transform .4s ease;
+      pointer-events: none;
+    }
+    #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+
+<!-- Loading -->
+<div id="loading">
+  <div class="lring"></div>
+  <p>Initialising hand tracking…</p>
+</div>
+
+<!-- Webcam fullscreen background -->
+<video id="webcam-bg" autoplay muted playsinline></video>
+<div id="webcam-vig"></div>
+
+<!-- Three.js canvas -->
+<canvas id="c3d"></canvas>
+
+<!-- Charge ring overlay -->
+<canvas id="cring"></canvas>
+
+<!-- Hidden video fed to MediaPipe -->
+<video id="ivid" autoplay muted playsinline></video>
+
+<!-- UI -->
+<div id="ui">
+
+  <!-- Title — top left, serif italic -->
+  <div class="ui-title">
+    <h1>Particle Sphere</h1>
+    <div class="sub">Hand Controlled</div>
+    <div class="pip-row">
+      <span class="pip-lbl">fingers</span>
+      <div id="pips">
+        <div class="pip" id="p0"></div>
+        <div class="pip" id="p1"></div>
+        <div class="pip" id="p2"></div>
+        <div class="pip" id="p3"></div>
+        <div class="pip" id="p4"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Webcam toggle — top right -->
+  <div id="btnwrap">
+    <button id="wbtn" aria-label="Toggle webcam background" aria-pressed="false">
+      <span class="bdot"></span>
+      <span id="wlbl">Webcam BG</span>
+    </button>
+  </div>
+
+  <!-- Gesture status — bottom left -->
+  <div id="status">
+    <div class="srow" id="s-none"><span class="ico">○</span> no hands detected</div>
+    <div class="srow" id="s-move"><span class="ico">✋</span> <span id="smtxt">1 hand · move &amp; rotate</span></div>
+    <div class="srow" id="s-charge"><span class="ico">◎</span> pinch charging…</div>
+    <div class="srow" id="s-two"><span class="ico">⟺</span> two hands · scaling</div>
+    <div class="srow" id="s-blast"><span class="ico">✦</span> EXPLODE!</div>
+  </div>
+
+  <!-- Gesture guide — bottom right -->
+  <div id="guide">
+    <div class="grow"><em>✋</em> 1 hand → move &amp; rotate sphere</div>
+    <div class="grow"><em>🤌</em> pinch &amp; hold → charge &amp; explode</div>
+    <div class="grow"><em>👐</em> 2 hands spread / close → scale</div>
+    <div class="grow"><em>🖐</em> finger count → particle colour</div>
+  </div>
+</div>
+
+<!-- Toast error -->
+<div id="toast"></div>
+
+<!-- Three.js CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- MediaPipe CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+'use strict';
+
+/* ═══════════════════════════════════════════════════════════
+   CONSTANTS
+═══════════════════════════════════════════════════════════ */
+
+const N             = 3000;   // particle count
+const SPHERE_R      = 2.0;    // home sphere radius
+const PINCH_THRESH  = 0.065;  // normalised pinch close-ness
+const CHARGE_MS     = 2000;   // ms to fill charge ring
+const REFORM_SPRING = 0.055;  // particles spring-back speed
+
+// Finger count → particle colour mapping
+const PALETTE = [
+  new THREE.Color(0x7c6af7), // 0: violet   (default)
+  new THREE.Color(0x4488ff), // 1: blue
+  new THREE.Color(0x00e5ff), // 2: cyan
+  new THREE.Color(0x4ade80), // 3: green
+  new THREE.Color(0xfde047), // 4: yellow
+  new THREE.Color(0xf97316), // 5: orange
+];
+
+/* ═══════════════════════════════════════════════════════════
+   THREE.JS — RENDERER, SCENE, CAMERA
+═══════════════════════════════════════════════════════════ */
+
+const canvas3d = document.getElementById('c3d');
+const renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+const cam3d = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1000);
+cam3d.position.z = 6;
+
+window.addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  cam3d.aspect = innerWidth / innerHeight;
+  cam3d.updateProjectionMatrix();
+  ringCanvas.width  = innerWidth;
+  ringCanvas.height = innerHeight;
+});
+
+/* ═══════════════════════════════════════════════════════════
+   PARTICLE SYSTEM — 3000 PARTICLES ON A FIBONACCI SPHERE
+═══════════════════════════════════════════════════════════ */
+
+const positions = new Float32Array(N * 3);  // live positions (local space)
+const homePos   = new Float32Array(N * 3);  // sphere home positions
+const velocities= new Float32Array(N * 3);  // for explosion physics
+
+// Fibonacci sphere — maximally even distribution
+for (let i = 0; i < N; i++) {
+  const phi   = Math.acos(1 - 2 * (i + 0.5) / N);
+  const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+  const x = SPHERE_R * Math.sin(phi) * Math.cos(theta);
+  const y = SPHERE_R * Math.sin(phi) * Math.sin(theta);
+  const z = SPHERE_R * Math.cos(phi);
+  homePos[i*3]   = positions[i*3]   = x;
+  homePos[i*3+1] = positions[i*3+1] = y;
+  homePos[i*3+2] = positions[i*3+2] = z;
+}
+
+const geo   = new THREE.BufferGeometry();
+const posBA = new THREE.BufferAttribute(positions, 3);
+posBA.setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('position', posBA);
+
+// Custom shader — soft glowing circle per particle
+const mat = new THREE.ShaderMaterial({
+  uniforms: {
+    uColor: { value: new THREE.Color(0x7c6af7) },
+    uSize:  { value: 0.09 },
+  },
+  vertexShader: /* glsl */`
+    uniform float uSize;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = uSize * (370.0 / -mv.z);
+      gl_Position  = projectionMatrix * mv;
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform vec3 uColor;
+    void main() {
+      vec2  uv = gl_PointCoord - 0.5;
+      float d  = length(uv);
+      if (d > 0.5) discard;
+      float a    = 1.0 - smoothstep(0.12, 0.5, d);
+      float glow = pow(max(0.0, (0.5 - d) * 2.0), 2.8) * 0.55;
+      vec3  col  = uColor + glow * uColor * 0.6;
+      gl_FragColor = vec4(col, a * 0.9);
+    }
+  `,
+  transparent: true,
+  depthWrite:  false,
+  blending:    THREE.AdditiveBlending,
+});
+
+// Group: translate + scale the whole sphere in world-space
+const sphereGroup = new THREE.Group();
+scene.add(sphereGroup);
+
+const points = new THREE.Points(geo, mat);
+sphereGroup.add(points);
+
+// Tiny soft core glow at centre
+const coreMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(0.11, 12, 12),
+  new THREE.MeshBasicMaterial({ color: 0x7c6af7, transparent: true, opacity: 0.12 })
+);
+sphereGroup.add(coreMesh);
+
+/* ═══════════════════════════════════════════════════════════
+   CHARGE RING — 2-D CANVAS OVERLAY
+═══════════════════════════════════════════════════════════ */
+
+const ringCanvas = document.getElementById('cring');
+const rCtx = ringCanvas.getContext('2d');
+ringCanvas.width  = innerWidth;
+ringCanvas.height = innerHeight;
+
+function drawRing(nx, ny, t) {
+  rCtx.clearRect(0, 0, ringCanvas.width, ringCanvas.height);
+  if (t < 0.01) return;
+
+  // Mirror x because display video is flipped
+  const cx = (1 - nx) * ringCanvas.width;
+  const cy = ny * ringCanvas.height;
+  const r  = 36;
+  const sa = -Math.PI * 0.5;
+  const ea = sa + t * Math.PI * 2;
+
+  // Track ring (faint)
+  rCtx.beginPath();
+  rCtx.arc(cx, cy, r, 0, Math.PI * 2);
+  rCtx.strokeStyle = 'rgba(124,106,247,0.14)';
+  rCtx.lineWidth = 3.5;
+  rCtx.stroke();
+
+  // Charged arc
+  rCtx.beginPath();
+  rCtx.arc(cx, cy, r, sa, ea);
+  rCtx.strokeStyle = \`hsla(264, 85%, \${58 + t * 17}%, \${0.62 + t * 0.38})\`;
+  rCtx.lineWidth  = 3.5;
+  rCtx.lineCap    = 'round';
+  rCtx.shadowColor = '#9d8cff';
+  rCtx.shadowBlur  = 9 + t * 16;
+  rCtx.stroke();
+  rCtx.shadowBlur  = 0;
+
+  // Centre dot
+  rCtx.beginPath();
+  rCtx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+  rCtx.fillStyle   = \`rgba(210,190,255,\${0.45 + t * 0.55})\`;
+  rCtx.shadowColor = '#c4b9ff';
+  rCtx.shadowBlur  = 8 + t * 8;
+  rCtx.fill();
+  rCtx.shadowBlur  = 0;
+
+  // Full-charge burst
+  if (t >= 0.99) {
+    rCtx.beginPath();
+    rCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    rCtx.strokeStyle = 'rgba(255,255,255,0.88)';
+    rCtx.lineWidth   = 5;
+    rCtx.shadowColor = '#ffffff';
+    rCtx.shadowBlur  = 28;
+    rCtx.stroke();
+    rCtx.shadowBlur  = 0;
+  }
+}
+
+function clearRing() { rCtx.clearRect(0, 0, ringCanvas.width, ringCanvas.height); }
+
+/* ═══════════════════════════════════════════════════════════
+   SHARED STATE
+═══════════════════════════════════════════════════════════ */
+
+const st = {
+  // Colours
+  colCur: new THREE.Color(0x7c6af7),
+  colTgt: new THREE.Color(0x7c6af7),
+
+  // Sphere transform (world-space)
+  posTarget:  new THREE.Vector3(0, 0, 0),
+  posCurrent: new THREE.Vector3(0, 0, 0),
+  scaleTarget: 1.0,
+  scaleCurrent: 1.0,
+  rotYTarget:  0,
+  rotYCurrent: 0,
+
+  // Pinch / charge
+  pinching:   false,
+  charge:     0,
+  pinchStart: 0,
+  pinchNX:    0.5,
+  pinchNY:    0.5,
+
+  // Physics mode
+  mode: 'idle',     // 'idle' | 'blasting' | 'reforming'
+
+  // Two-hand reference
+  twoRef: null,
+  twoRefScale: 1,
+
+  // Misc
+  handCount:   0,
+  fingerCount: -1,   // -1 = uninitialised
+  webcamOn:    false,
+};
+
+/* ═══════════════════════════════════════════════════════════
+   GESTURE UTILITY FUNCTIONS
+═══════════════════════════════════════════════════════════ */
+
+function palmCenter(lms) {
+  // Average of wrist + 4 knuckle MCPs
+  let x = 0, y = 0;
+  for (const i of [0, 5, 9, 13, 17]) { x += lms[i].x; y += lms[i].y; }
+  return { x: x / 5, y: y / 5 };
+}
+
+function dist2(a, b) {
+  const dx = a.x - b.x, dy = a.y - b.y;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function handSpan(lms) { return dist2(lms[0], lms[9]); }
+
+function countFingers(lms) {
+  let n = 0;
+  // Thumb: tip far from index-MCP relative to hand span
+  if (dist2(lms[4], lms[5]) / handSpan(lms) > 0.42) n++;
+  // Index→Pinky: tip above PIP (y↓ in image space)
+  if (lms[8].y  < lms[6].y)  n++;
+  if (lms[12].y < lms[10].y) n++;
+  if (lms[16].y < lms[14].y) n++;
+  if (lms[20].y < lms[18].y) n++;
+  return Math.min(n, 5);
+}
+
+function handAngle(lms) {
+  // Direction wrist→middle-MCP (normalised image plane)
+  return Math.atan2(lms[9].y - lms[0].y, lms[9].x - lms[0].x);
+}
+
+// Map normalised hand x [0,1] → world X (mirrored)
+function toWorldX(nx) { return (0.5 - nx) *  8.5; }
+// Map normalised hand y [0,1] → world Y (flipped)
+function toWorldY(ny) { return (0.5 - ny) *  5.2; }
+
+/* ═══════════════════════════════════════════════════════════
+   STATUS UI HELPERS
+═══════════════════════════════════════════════════════════ */
+
+const STATUS_IDS = ['s-none','s-move','s-charge','s-two','s-blast'];
+let curStatus = null;
+
+function setStatus(id) {
+  if (curStatus === id) return;
+  curStatus = id;
+  STATUS_IDS.forEach(sid => {
+    const el = document.getElementById(sid);
+    if (el) el.classList.toggle('on', sid === id);
+  });
+}
+
+// Finger pips
+const pipEls = [0,1,2,3,4].map(i => document.getElementById('p' + i));
+
+function updatePips(n) {
+  const col = PALETTE[n];
+  const rgb = \`\${(col.r * 255) | 0},\${(col.g * 255) | 0},\${(col.b * 255) | 0}\`;
+  pipEls.forEach((el, i) => {
+    const lit = i < n;
+    el.classList.toggle('lit', lit);
+    el.style.background  = lit ? \`rgb(\${rgb})\` : '';
+    el.style.boxShadow   = lit ? \`0 0 5px 2px rgba(\${rgb},0.45)\` : '';
+  });
+}
+
+// Toast
+const toastEl = document.getElementById('toast');
+let toastTm = null;
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('on');
+  clearTimeout(toastTm);
+  toastTm = setTimeout(() => toastEl.classList.remove('on'), 4000);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   EXPLOSION LOGIC
+═══════════════════════════════════════════════════════════ */
+
+function triggerExplosion() {
+  if (st.mode !== 'idle') return;
+  st.mode     = 'blasting';
+  st.charge   = 0;
+  st.pinching = false;
+  clearRing();
+  setStatus('s-blast');
+
+  // Give each particle a radially-biased random velocity
+  for (let i = 0; i < N; i++) {
+    const px = positions[i*3], py = positions[i*3+1], pz = positions[i*3+2];
+    const len = Math.sqrt(px*px + py*py + pz*pz) || 1;
+    const spd = 0.09 + Math.random() * 0.22;
+    velocities[i*3]   = (px/len + (Math.random() - 0.5) * 0.7) * spd;
+    velocities[i*3+1] = (py/len + (Math.random() - 0.5) * 0.7) * spd;
+    velocities[i*3+2] = (pz/len + (Math.random() - 0.5) * 0.7) * spd;
+  }
+
+  // Switch to reforming after blast duration
+  setTimeout(() => { st.mode = 'reforming'; }, 1400);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   MEDIAPIPE HAND RESULTS HANDLER
+═══════════════════════════════════════════════════════════ */
+
+function onHandResults(res) {
+  const lmList = res.multiHandLandmarks;
+  st.handCount = lmList ? lmList.length : 0;
+
+  if (!st.handCount) {
+    // Reset pinch / two-hand state
+    st.pinching = false;
+    st.charge   = 0;
+    st.twoRef   = null;
+    clearRing();
+    setStatus('s-none');
+    return;
+  }
+
+  // Finger count & colour (from first/dominant hand)
+  const fn = countFingers(lmList[0]);
+  if (fn !== st.fingerCount) {
+    st.fingerCount = fn;
+    st.colTgt.copy(PALETTE[fn]);
+    updatePips(fn);
+  }
+
+  if (st.handCount === 1) {
+    handleOneHand(lmList[0]);
+  } else {
+    handleTwoHands(lmList[0], lmList[1]);
+  }
+}
+
+/* ── Single-hand handler ──────────────────────────────── */
+function handleOneHand(lms) {
+  st.twoRef = null;
+
+  if (st.mode === 'blasting' || st.mode === 'reforming') {
+    setStatus('s-blast'); return;
+  }
+
+  const pd   = dist2(lms[4], lms[8]);  // thumb–index dist
+  const hs   = handSpan(lms);
+  const isPinch = (pd / hs) < PINCH_THRESH;
+
+  // ── Active pinch: accumulate charge ─────────────────
+  if (isPinch) {
+    if (!st.pinching) {
+      st.pinching   = true;
+      st.pinchStart = performance.now();
+      st.charge     = 0;
+    }
+    st.charge = Math.min(1, (performance.now() - st.pinchStart) / CHARGE_MS);
+    st.pinchNX = (lms[4].x + lms[8].x) / 2;
+    st.pinchNY = (lms[4].y + lms[8].y) / 2;
+    drawRing(st.pinchNX, st.pinchNY, st.charge);
+    setStatus('s-charge');
+    if (st.charge >= 1) triggerExplosion();  // auto-fire at full charge
+    return;
+  }
+
+  // ── Pinch just released ──────────────────────────────
+  if (st.pinching && !isPinch) {
+    st.pinching = false;
+    if (st.charge > 0.25) triggerExplosion();
+    else { st.charge = 0; clearRing(); }
+    return;
+  }
+
+  st.pinching = false;
+  if (st.mode !== 'idle') return;
+
+  // ── Move sphere to palm position ─────────────────────
+  const pc = palmCenter(lms);
+  st.posTarget.set(toWorldX(pc.x), toWorldY(pc.y), 0);
+
+  // ── Rotate sphere by hand tilt angle ─────────────────
+  st.rotYTarget = handAngle(lms) * 2.4;
+
+  // Update status label
+  const el = document.getElementById('smtxt');
+  if (el) el.textContent = \`1 hand · \${st.fingerCount} finger\${st.fingerCount !== 1 ? 's' : ''} · move & rotate\`;
+  setStatus('s-move');
+}
+
+/* ── Two-hand handler ─────────────────────────────────── */
+function handleTwoHands(lm0, lm1) {
+  st.pinching = false;
+  st.charge   = 0;
+  clearRing();
+
+  if (st.mode === 'blasting' || st.mode === 'reforming') {
+    setStatus('s-blast'); return;
+  }
+
+  const pc0 = palmCenter(lm0);
+  const pc1 = palmCenter(lm1);
+  const d   = dist2(pc0, pc1);
+
+  // Capture reference distance on first frame of two-hand gesture
+  if (!st.twoRef) {
+    st.twoRef      = d;
+    st.twoRefScale = st.scaleCurrent;
+  }
+
+  st.scaleTarget = Math.max(0.28, Math.min(3.2, st.twoRefScale * (d / st.twoRef)));
+
+  // Sphere centre follows midpoint of hands
+  const mx = (pc0.x + pc1.x) / 2;
+  const my = (pc0.y + pc1.y) / 2;
+  st.posTarget.set(toWorldX(mx), toWorldY(my), 0);
+
+  setStatus('s-two');
+}
+
+/* ═══════════════════════════════════════════════════════════
+   CAMERA / MEDIAPIPE INITIALISATION
+═══════════════════════════════════════════════════════════ */
+
+const inputVid = document.getElementById('ivid');
+let handsModel = null;
+let mpBusy     = false;
+
+async function initHandTracking() {
+  try {
+    // One stream → shared by MediaPipe input AND background video
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: 'user' },
+      audio: false,
+    });
+
+    inputVid.srcObject = stream;
+    document.getElementById('webcam-bg').srcObject = stream;
+    await new Promise(ok => { inputVid.onloadeddata = ok; });
+
+    // Build MediaPipe Hands
+    handsModel = new Hands({
+      locateFile: f => \`https://cdn.jsdelivr.net/npm/@mediapipe/hands/\${f}\`,
+    });
+    handsModel.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.72,
+      minTrackingConfidence: 0.55,
+    });
+    handsModel.onResults(onHandResults);
+
+    // Processing loop — decoupled from Three.js render loop
+    async function mpLoop() {
+      if (!mpBusy && inputVid.readyState >= 2) {
+        mpBusy = true;
+        try { await handsModel.send({ image: inputVid }); }
+        catch (e) { console.warn('[MP]', e); }
+        mpBusy = false;
+      }
+      requestAnimationFrame(mpLoop);
+    }
+    mpLoop();
+
+    // Hide loading overlay
+    document.getElementById('loading').classList.add('out');
+    setStatus('s-none');
+    updatePips(0);
+
+  } catch (err) {
+    console.error(err);
+    document.getElementById('loading').classList.add('out');
+    showToast(
+      err.name === 'NotAllowedError'
+        ? 'Camera access denied — hand tracking unavailable. Sphere will auto-rotate.'
+        : 'Camera error: ' + err.message
+    );
+    setStatus('s-none');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   WEBCAM BACKGROUND TOGGLE
+═══════════════════════════════════════════════════════════ */
+
+const wBg  = document.getElementById('webcam-bg');
+const wVig = document.getElementById('webcam-vig');
+const wBtn = document.getElementById('wbtn');
+const wLbl = document.getElementById('wlbl');
+
+wBtn.addEventListener('click', () => {
+  st.webcamOn = !st.webcamOn;
+  wBg.classList.toggle('on',  st.webcamOn);
+  wVig.classList.toggle('on', st.webcamOn);
+  wBtn.classList.toggle('on', st.webcamOn);
+  wBtn.setAttribute('aria-pressed', String(st.webcamOn));
+  wLbl.textContent = st.webcamOn ? 'Webcam  ON' : 'Webcam BG';
+});
+
+/* ═══════════════════════════════════════════════════════════
+   ANIMATION LOOP
+═══════════════════════════════════════════════════════════ */
+
+let prevT = 0;
+// Running total for auto-rotation angle (so it's smooth)
+let autoRotY = 0;
+let autoRotX = 0;
+
+function tick(t) {
+  requestAnimationFrame(tick);
+  if (!prevT) { prevT = t; return; }          // skip frame-zero spike
+  // dt is available if needed, currently we use lerp factors instead
+  prevT = t;
+
+  /* ── Colour lerp ────────────────────────────────── */
+  st.colCur.lerp(st.colTgt, 0.04);
+  mat.uniforms.uColor.value.copy(st.colCur);
+  coreMesh.material.color.copy(st.colCur);
+
+  /* ── Group transform (idle mode only) ──────────── */
+  if (st.mode === 'idle') {
+    // Position
+    st.posCurrent.lerp(st.posTarget, 0.09);
+    sphereGroup.position.copy(st.posCurrent);
+
+    // Scale + breathing
+    st.scaleCurrent += (st.scaleTarget - st.scaleCurrent) * 0.07;
+    const breathe = (st.handCount === 0)
+      ? 1 + 0.016 * Math.sin(t * 0.0015)
+      : 1;
+    sphereGroup.scale.setScalar(st.scaleCurrent * breathe);
+
+    // Rotation
+    if (st.handCount === 0) {
+      // Auto-spin
+      autoRotY += 0.0022;
+      autoRotX += 0.0007;
+      points.rotation.y = autoRotY;
+      points.rotation.x = autoRotX;
+      // Keep targets in sync so transition is seamless on hand-enter
+      st.rotYTarget  = autoRotY;
+      st.rotYCurrent = autoRotY;
+    } else {
+      // Smooth wrap for angle discontinuity
+      let dY = st.rotYTarget - st.rotYCurrent;
+      while (dY >  Math.PI) dY -= 2 * Math.PI;
+      while (dY < -Math.PI) dY += 2 * Math.PI;
+      st.rotYCurrent += dY * 0.07;
+      autoRotY = st.rotYCurrent;
+      points.rotation.y = st.rotYCurrent;
+    }
+
+  } else {
+    // During blast/reform: keep position fixed, keep auto-spinning
+    sphereGroup.position.copy(st.posCurrent);
+    autoRotY += 0.005;
+    points.rotation.y = autoRotY;
+  }
+
+  /* ── Particle physics ───────────────────────────── */
+  if (st.mode === 'blasting') {
+    for (let i = 0; i < N; i++) {
+      velocities[i*3]   *= 0.965;
+      velocities[i*3+1] *= 0.965;
+      velocities[i*3+2] *= 0.965;
+      positions[i*3]   += velocities[i*3];
+      positions[i*3+1] += velocities[i*3+1];
+      positions[i*3+2] += velocities[i*3+2];
+    }
+    posBA.needsUpdate = true;
+
+  } else if (st.mode === 'reforming') {
+    let settled = true;
+    for (let i = 0; i < N; i++) {
+      const dx = homePos[i*3]   - positions[i*3];
+      const dy = homePos[i*3+1] - positions[i*3+1];
+      const dz = homePos[i*3+2] - positions[i*3+2];
+      positions[i*3]   += dx * REFORM_SPRING;
+      positions[i*3+1] += dy * REFORM_SPRING;
+      positions[i*3+2] += dz * REFORM_SPRING;
+      if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 0.06) settled = false;
+    }
+    posBA.needsUpdate = true;
+
+    if (settled) {
+      st.mode = 'idle';
+      // Snap exactly home
+      for (let i = 0; i < N * 3; i++) positions[i] = homePos[i];
+      posBA.needsUpdate = true;
+      setStatus(st.handCount > 0 ? 's-move' : 's-none');
+    }
+  }
+
+  renderer.render(scene, cam3d);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   BOOTSTRAP
+═══════════════════════════════════════════════════════════ */
+
+requestAnimationFrame(tick);
+initHandTracking();
+
+</script>
+</body>
+</html>

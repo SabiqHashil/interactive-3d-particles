@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webcam Background Toggle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0a0a0f;
+      --surface: rgba(255,255,255,0.06);
+      --border: rgba(255,255,255,0.10);
+      --accent: #7c6af7;
+      --accent2: #c084fc;
+      --text: #e8e8f0;
+      --muted: rgba(232,232,240,0.45);
+      --danger: #f87171;
+      --green: #4ade80;
+      --radius: 18px;
+      --blur: blur(18px);
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+    }
+
+    /* Webcam layer */
+    #webcam {
+      position: fixed;
+      inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0;
+      transition: opacity 0.6s cubic-bezier(0.4,0,0.2,1);
+      z-index: 0;
+    }
+    #webcam.active { opacity: 1; }
+
+    /* Vignette */
+    #vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,0.55) 100%);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.6s ease;
+    }
+    #vignette.active { opacity: 1; }
+
+    /* Canvas background */
+    #canvas-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      opacity: 1;
+      transition: opacity 0.6s ease;
+    }
+    #canvas-bg.hidden { opacity: 0; }
+
+    /* Main UI */
+    #ui {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 48px;
+      pointer-events: none;
+    }
+
+    .title-wrap {
+      text-align: center;
+      pointer-events: none;
+    }
+    .title-wrap h1 {
+      font-size: clamp(1.6rem, 4vw, 2.8rem);
+      font-weight: 300;
+      letter-spacing: 0.06em;
+      background: linear-gradient(135deg, var(--text) 0%, var(--muted) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .title-wrap p {
+      margin-top: 10px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    /* Toggle button */
+    #toggle-btn {
+      pointer-events: all;
+      cursor: pointer;
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 36px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      backdrop-filter: var(--blur);
+      -webkit-backdrop-filter: var(--blur);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      outline: none;
+      transition: background 0.35s ease, border-color 0.35s ease, box-shadow 0.35s ease, transform 0.15s ease;
+      box-shadow: 0 0 0 0 rgba(124,106,247,0), 0 8px 32px rgba(0,0,0,0.45);
+    }
+    #toggle-btn:hover {
+      background: rgba(255,255,255,0.10);
+      border-color: rgba(255,255,255,0.22);
+      transform: translateY(-2px);
+      box-shadow: 0 0 28px 6px rgba(124,106,247,0.25), 0 12px 40px rgba(0,0,0,0.55);
+    }
+    #toggle-btn:active { transform: translateY(0) scale(0.97); }
+
+    #toggle-btn.on {
+      background: rgba(124,106,247,0.15);
+      border-color: rgba(124,106,247,0.5);
+      box-shadow: 0 0 32px 8px rgba(124,106,247,0.3), 0 8px 32px rgba(0,0,0,0.45);
+    }
+    #toggle-btn.on:hover {
+      background: rgba(124,106,247,0.22);
+      box-shadow: 0 0 48px 12px rgba(124,106,247,0.4), 0 12px 40px rgba(0,0,0,0.55);
+    }
+
+    .btn-icon {
+      width: 22px; height: 22px;
+      flex-shrink: 0;
+      transition: transform 0.4s cubic-bezier(0.34,1.56,0.64,1);
+    }
+    #toggle-btn.on .btn-icon { transform: scale(1.15); }
+
+    .btn-label { transition: color 0.35s ease; }
+    #toggle-btn.on .btn-label { color: #c4b9ff; }
+
+    .btn-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+      transition: background 0.35s ease, box-shadow 0.35s ease;
+    }
+    #toggle-btn.on .btn-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px 3px rgba(74,222,128,0.6);
+      animation: pulse-dot 1.8s ease-in-out infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%,100% { box-shadow: 0 0 8px 3px rgba(74,222,128,0.6); }
+      50%      { box-shadow: 0 0 14px 6px rgba(74,222,128,0.35); }
+    }
+
+    /* Error toast */
+    #error-toast {
+      pointer-events: none;
+      position: fixed;
+      bottom: 36px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(248,113,113,0.15);
+      border: 1px solid rgba(248,113,113,0.4);
+      backdrop-filter: var(--blur);
+      -webkit-backdrop-filter: var(--blur);
+      color: var(--danger);
+      font-size: 0.82rem;
+      padding: 12px 24px;
+      border-radius: 999px;
+      letter-spacing: 0.03em;
+      opacity: 0;
+      transition: opacity 0.4s ease, transform 0.4s ease;
+      z-index: 99;
+    }
+    #error-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Permission overlay */
+    #perm-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(10,10,15,0.72);
+      backdrop-filter: var(--blur);
+      -webkit-backdrop-filter: var(--blur);
+      align-items: center;
+      justify-content: center;
+    }
+    #perm-overlay.show { display: flex; }
+
+    .perm-card {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: var(--radius);
+      padding: 40px 48px;
+      max-width: 380px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+    .perm-card svg { opacity: 0.7; }
+    .perm-card h2 { font-size: 1.1rem; font-weight: 500; }
+    .perm-card p  { font-size: 0.82rem; color: var(--muted); line-height: 1.6; }
+
+    /* Corner LIVE pill */
+    #corner-pill {
+      position: fixed;
+      top: 24px; right: 24px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: rgba(10,10,15,0.5);
+      border: 1px solid rgba(74,222,128,0.35);
+      border-radius: 999px;
+      backdrop-filter: var(--blur);
+      font-size: 0.75rem;
+      color: var(--green);
+      letter-spacing: 0.05em;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.4s ease, transform 0.4s ease;
+      pointer-events: none;
+    }
+    #corner-pill.show { opacity: 1; transform: translateY(0); }
+    #corner-pill .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px 3px rgba(74,222,128,0.55);
+      animation: pulse-dot 1.8s ease-in-out infinite;
+    }
+
+    /* Shortcut hint */
+    #hint {
+      position: fixed;
+      bottom: 28px; left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.72rem;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+      pointer-events: none;
+      z-index: 20;
+      white-space: nowrap;
+    }
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-family: inherit;
+      font-size: 0.7rem;
+      color: var(--muted);
+      background: rgba(255,255,255,0.04);
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="canvas-bg"></canvas>
+<video id="webcam" autoplay muted playsinline></video>
+<div id="vignette"></div>
+
+<div id="corner-pill">
+  <span class="dot"></span>
+  LIVE
+</div>
+
+<div id="ui">
+  <div class="title-wrap">
+    <h1>Webcam Background</h1>
+    <p>Toggle your camera as a fullscreen backdrop</p>
+  </div>
+
+  <button id="toggle-btn" aria-label="Toggle webcam background" aria-pressed="false">
+    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M23 7l-7 5 7 5V7z"/>
+      <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+    </svg>
+    <span class="btn-label" id="btn-text">Enable Webcam</span>
+    <span class="btn-dot"></span>
+  </button>
+</div>
+
+<div id="error-toast" role="alert"></div>
+
+<div id="perm-overlay" role="dialog" aria-modal="true">
+  <div class="perm-card">
+    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M23 7l-7 5 7 5V7z"/>
+      <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+      <line x1="1" y1="1" x2="23" y2="23"/>
+    </svg>
+    <h2>Camera Access Denied</h2>
+    <p>Please allow camera access in your browser settings and reload the page.</p>
+  </div>
+</div>
+
+<div id="hint">Press <kbd>Space</kbd> or <kbd>C</kbd> to toggle</div>
+
+<script>
+// ── Animated canvas background ─────────────────────────────────────────
+(function() {
+  const canvas = document.getElementById('canvas-bg');
+  const ctx = canvas.getContext('2d');
+  let W, H, particles;
+
+  function resize() {
+    W = canvas.width  = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+
+  function mkParticle() {
+    return {
+      x: Math.random() * W,
+      y: Math.random() * H,
+      r: Math.random() * 1.4 + 0.3,
+      dx: (Math.random() - 0.5) * 0.3,
+      dy: (Math.random() - 0.5) * 0.3,
+      alpha: Math.random() * 0.5 + 0.15,
+      hue: Math.random() * 60 + 240,
+    };
+  }
+
+  function init() {
+    resize();
+    particles = Array.from({ length: 180 }, mkParticle);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    const grad = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.75);
+    grad.addColorStop(0,   'rgba(30,20,60,1)');
+    grad.addColorStop(0.6, 'rgba(14,10,30,1)');
+    grad.addColorStop(1,   'rgba(8,8,16,1)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    for (const p of particles) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${p.hue},80%,75%,${p.alpha})`;
+      ctx.fill();
+      p.x += p.dx; p.y += p.dy;
+      if (p.x < 0) p.x = W; if (p.x > W) p.x = 0;
+      if (p.y < 0) p.y = H; if (p.y > H) p.y = 0;
+    }
+
+    for (let i = 0; i < particles.length; i++) {
+      for (let j = i + 1; j < particles.length; j++) {
+        const dx = particles[i].x - particles[j].x;
+        const dy = particles[i].y - particles[j].y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        if (dist < 90) {
+          ctx.beginPath();
+          ctx.moveTo(particles[i].x, particles[i].y);
+          ctx.lineTo(particles[j].x, particles[j].y);
+          ctx.strokeStyle = `rgba(150,130,255,${0.07 * (1 - dist/90)})`;
+          ctx.lineWidth = 0.5;
+          ctx.stroke();
+        }
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+
+  window.addEventListener('resize', resize);
+  init();
+  draw();
+})();
+
+// ── Webcam toggle ──────────────────────────────────────────────────────
+const video    = document.getElementById('webcam');
+const canvasBg = document.getElementById('canvas-bg');
+const vignette = document.getElementById('vignette');
+const btn      = document.getElementById('toggle-btn');
+const btnText  = document.getElementById('btn-text');
+const toast    = document.getElementById('error-toast');
+const permOvl  = document.getElementById('perm-overlay');
+const corner   = document.getElementById('corner-pill');
+
+let stream  = null;
+let active  = false;
+let toastTm = null;
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  clearTimeout(toastTm);
+  toastTm = setTimeout(() => toast.classList.remove('show'), 3500);
+}
+
+async function enableWebcam() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+
+    active = true;
+    video.classList.add('active');
+    vignette.classList.add('active');
+    canvasBg.classList.add('hidden');
+    corner.classList.add('show');
+    btn.classList.add('on');
+    btn.setAttribute('aria-pressed', 'true');
+    btnText.textContent = 'Disable Webcam';
+  } catch (err) {
+    console.error(err);
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      permOvl.classList.add('show');
+    } else {
+      showToast('Could not access camera. Is it in use by another app?');
+    }
+  }
+}
+
+function disableWebcam() {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  video.srcObject = null;
+  active = false;
+  video.classList.remove('active');
+  vignette.classList.remove('active');
+  canvasBg.classList.remove('hidden');
+  corner.classList.remove('show');
+  btn.classList.remove('on');
+  btn.setAttribute('aria-pressed', 'false');
+  btnText.textContent = 'Enable Webcam';
+}
+
+btn.addEventListener('click', () => active ? disableWebcam() : enableWebcam());
+
+window.addEventListener('keydown', e => {
+  if ((e.code === 'Space' || e.key === 'c' || e.key === 'C') && e.target === document.body) {
+    e.preventDefault();
+    active ? disableWebcam() : enableWebcam();
+  }
+});
+
+permOvl.addEventListener('click', () => permOvl.classList.remove('show'));
+</script>
+</body>
+</html>
